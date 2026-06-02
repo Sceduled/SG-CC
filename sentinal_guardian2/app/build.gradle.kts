@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.simats.sentinal_guardian2"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.simats.sentinal_guardian2"
         minSdk = 24
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 

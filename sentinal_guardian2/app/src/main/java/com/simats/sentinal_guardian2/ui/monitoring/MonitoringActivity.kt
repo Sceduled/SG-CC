@@ -2,6 +2,7 @@ package com.simats.sentinal_guardian2.ui.monitoring
 
 import android.Manifest
 import android.content.Intent
+import android.graphics.RectF
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
@@ -37,7 +38,7 @@ class MonitoringActivity : AppCompatActivity() {
     ) { permissions ->
         if (permissions.all { it.value }) {
             startCamera()
-            startFallDetectionService()
+            stopFallDetectionService()
         } else {
             Toast.makeText(this, "Permissions not granted by the user.", Toast.LENGTH_SHORT).show()
             finish()
@@ -58,7 +59,7 @@ class MonitoringActivity : AppCompatActivity() {
 
         if (allPermissionsGranted(permissions)) {
             startCamera()
-            startFallDetectionService()
+            stopFallDetectionService()
         } else {
             requestPermissionLauncher.launch(permissions)
         }
@@ -108,6 +109,17 @@ class MonitoringActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private var lastAlertTime: Long = 0
+
+    private fun triggerFallAlert() {
+        val currentTime = System.currentTimeMillis()
+        if (currentTime - lastAlertTime > 20000) { // 20 seconds debounce
+            lastAlertTime = currentTime
+            val alertIntent = Intent(this, FallAlertActivity::class.java)
+            startActivity(alertIntent)
+        }
+    }
+
     @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
     private fun processImageProxy(imageProxy: ImageProxy) {
         val mediaImage = imageProxy.image
@@ -115,14 +127,34 @@ class MonitoringActivity : AppCompatActivity() {
             val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
             poseDetector.process(image)
                 .addOnSuccessListener { pose ->
-                    // Here we can check pose landmarks for fall logic
-                    // If a fall is detected, we could launch FallAlertActivity
-                    // For the sake of the implementation plan, the main fall detection
-                    // comes from SensorManager in the Foreground Service.
-                    // This camera logic verifies posture if the user requests it.
                     val landmarks = pose.allPoseLandmarks
                     if (landmarks.isNotEmpty()) {
-                        Log.d("MonitoringActivity", "Pose detected with ${landmarks.size} landmarks")
+                        var minX = Float.MAX_VALUE
+                        var minY = Float.MAX_VALUE
+                        var maxX = Float.MIN_VALUE
+                        var maxY = Float.MIN_VALUE
+                        for (landmark in landmarks) {
+                            val x = landmark.position.x
+                            val y = landmark.position.y
+                            if (x < minX) minX = x
+                            if (y < minY) minY = y
+                            if (x > maxX) maxX = x
+                            if (y > maxY) maxY = y
+                        }
+                        
+                        val box = RectF(minX, minY, maxX, maxY)
+                        val isFall = box.width() > box.height()
+                        
+                        runOnUiThread {
+                            binding.overlayView.updateBoundingBox(box, isFall, image.width, image.height)
+                            if (isFall) {
+                                triggerFallAlert()
+                            }
+                        }
+                    } else {
+                        runOnUiThread {
+                            binding.overlayView.updateBoundingBox(null, false, image.width, image.height)
+                        }
                     }
                 }
                 .addOnFailureListener { e ->
